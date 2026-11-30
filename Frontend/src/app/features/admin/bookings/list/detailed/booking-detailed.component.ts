@@ -243,8 +243,15 @@ import { BrochuresService, Brochure } from '../../../../../core/services/brochur
 
               <div>
                 <span class="block text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-0.5">Current Status</span>
-                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-xs font-semibold bg-[#fef2f2] text-[#c5161b]">
-                  <span class="w-2 h-2 rounded-full bg-[#ea1f25]"></span>
+                <span
+                  class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-xs font-semibold"
+                  [style.backgroundColor]="getCurrentStatusBg()"
+                  [style.color]="getCurrentStatusColor()"
+                >
+                  <span
+                    class="w-2 h-2 rounded-full"
+                    [style.backgroundColor]="getCurrentStatusColor()"
+                  ></span>
                   <span>{{ booking.status || 'NEW' }}</span>
                 </span>
               </div>
@@ -1227,6 +1234,27 @@ export class BookingDetailedComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   // --- Badge & Dot Styling matching /admin/history ---
+  getCurrentStatusColor(): string {
+    const s = (this.booking?.status || 'NEW').trim().toLowerCase();
+    const matched = (this.statusOptions || []).find(
+      o => (o.id && this.booking?.statusId === o.id) ||
+           (o.code && o.code.trim().toLowerCase() === s) ||
+           (o.label && o.label.trim().toLowerCase() === s)
+    );
+    if (matched?.colorCode) return matched.colorCode;
+    if (s === 'new') return '#3b82f6';
+    if (s === 'scheduled') return '#7c3aed';
+    if (s === 'completed' || s === 'finished') return '#137333';
+    if (s === 'cancelled' || s === 'rejected') return '#dc2626';
+    if (s === 'called') return '#0891b2';
+    return '#ea1f25';
+  }
+
+  getCurrentStatusBg(): string {
+    const color = this.getCurrentStatusColor();
+    return color.startsWith('#') && color.length === 7 ? `${color}18` : '#fef2f2';
+  }
+
   getItemDotColor(item: BookingHistoryRecord): string {
     if (item.new_status_color_code) return item.new_status_color_code;
     if (this.isTransfered(item.action_type)) return '#f59e0b';
@@ -1301,17 +1329,24 @@ export class BookingDetailedComponent implements OnInit, OnChanges, OnDestroy {
 
   getFullFileUrl(doc: string): string {
     if (!doc) return '';
+    const trimmed = doc.trim();
     const baseApi = environment.apiUrl ? environment.apiUrl.replace(/\/api\/?$/, '') : '';
-    const uploadMatch = doc.match(/^https?:\/\/[^/]+(\/uploads\/.+)$/i);
-    if (uploadMatch && !environment.production && baseApi.includes('localhost')) {
-      return encodeURI(`${baseApi}${uploadMatch[1]}`);
+    const configuredFileUrl = (environment.fileUrl || baseApi || 'https://steeldoorapi.ufstech.co.in').replace(/\/$/, '');
+
+    const localUploadMatch = trimmed.match(/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(\/uploads\/.+)$/i);
+    if (localUploadMatch) {
+      return encodeURI(`${configuredFileUrl}${localUploadMatch[1]}`);
     }
-    if (doc.startsWith('http://') || doc.startsWith('https://')) return encodeURI(doc);
-    let cleanDoc = doc.startsWith('/') ? doc.slice(1) : doc;
+
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return encodeURI(trimmed);
+    }
+
+    let cleanDoc = trimmed.startsWith('/') ? trimmed.slice(1) : trimmed;
     if (!cleanDoc.startsWith('uploads/')) {
       cleanDoc = `uploads/${cleanDoc}`;
     }
-    return encodeURI(`${baseApi}/${cleanDoc}`);
+    return encodeURI(`${configuredFileUrl}/${cleanDoc}`);
   }
 
   getPublicShareFileUrl(doc: string): string {

@@ -70,6 +70,19 @@ export class BrochuresService {
   }
 
   /**
+   * Check whether an active brochure title already exists (case-insensitive)
+   */
+  async isTitleTaken(title) {
+    const cleanTitle = (title || '').trim();
+    if (!cleanTitle) return false;
+    const [existing] = await pool.query(
+      `SELECT id FROM brochures WHERE LOWER(TRIM(title)) = LOWER(?) AND is_deleted = 0 LIMIT 1`,
+      [cleanTitle]
+    );
+    return existing.length > 0;
+  }
+
+  /**
    * Create a new brochure entry with unique title validation
    */
   async create({ title, description, fileName, originalName, filePath, fileSize, mimeType, uploadedBy }) {
@@ -81,12 +94,7 @@ export class BrochuresService {
     }
 
     // Check if an active brochure with the same name already exists (case-insensitive)
-    const [existing] = await pool.query(
-      `SELECT id FROM brochures WHERE LOWER(TRIM(title)) = LOWER(?) AND is_deleted = 0 LIMIT 1`,
-      [cleanTitle]
-    );
-
-    if (existing.length > 0) {
+    if (await this.isTitleTaken(cleanTitle)) {
       const err = new Error(`A brochure with the name "${cleanTitle}" already exists. Please choose a unique name.`);
       err.statusCode = 409;
       throw err;

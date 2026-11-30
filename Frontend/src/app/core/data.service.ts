@@ -1,9 +1,9 @@
 import { Injectable, inject, PLATFORM_ID } from '@angular/core';
 import { isPlatformBrowser, isPlatformServer } from '@angular/common';
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpBackend, HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { REQUEST } from '@angular/core';
-import { Observable, of } from 'rxjs';
-import { map, catchError } from 'rxjs/operators';
+import { forkJoin, Observable, of, throwError } from 'rxjs';
+import { map, catchError, switchMap } from 'rxjs/operators';
 import { environment } from '../../environments/environment';
 import { AuthService } from './auth.service';
 import { filterBookingsForUser, matchesDistrict } from './role-utils';
@@ -32,6 +32,7 @@ import {
 })
 export class DataService {
   private http = inject(HttpClient);
+  private rawHttp = new HttpClient(inject(HttpBackend));
   private auth = inject(AuthService);
   private platformId = inject(PLATFORM_ID);
   private request = inject(REQUEST, { optional: true });
@@ -285,27 +286,123 @@ export class DataService {
     return this.http.delete<District>(this.url(`/api/districts/${districtId}/areas/${encodeURIComponent(areaName)}`));
   }
 
-  // ---------------- Uploads ----------------
+  // ---------------- Uploads (Direct to Cloudflare R2) ----------------
 
-  uploadSingle(file: File): Observable<{ url: string; filename: string }> {
-    const formData = new FormData();
-    formData.append('file', file);
-    return this.http.post<{ url: string; filename: string }>(this.url('/api/uploads/single'), formData);
+  presignUploads(
+    files: File[],
+    folder: 'uploads' | 'uploads/brochures' = 'uploads',
+    extra?: { title?: string }
+  ): Observable<{
+    success: boolean;
+    items: Array<{
+      uploadUrl: string;
+      key: string;
+      filePath: string;
+      publicUrl: string;
+      fileName: string;
+      originalName: string;
+      contentType: string;
+      fileSize?: number | null;
+      expiresIn: number;
+    }>;
+  }> {
+    const payload: any = {
+      folder,
+      files: files.map(f => ({
+        fileName: f.name,
+        contentType: f.type || 'application/octet-stream',
+        fileSize: f.size
+      }))
+    };
+    if (extra?.title) {
+      payload.title = extra.title;
+    }
+    return this.http.post<any>(this.url('/api/uploads/presign'), payload);
   }
 
-  uploadMultiple(files: File[], bookingId?: string | number): Observable<{ count: number; files: Array<{ url: string; filename: string }>; urls: string[]; documents?: string[] }> {
-    const formData = new FormData();
-    files.forEach(f => formData.append('files', f));
-    if (bookingId) {
-      formData.append('bookingId', String(bookingId));
-    }
-    return this.http.post<{ count: number; files: Array<{ url: string; filename: string }>; urls: string[]; documents?: string[] }>(
-      this.url('/api/uploads/multiple'),
-      formData
+  uploadFileDirectToR2<T extends { uploadUrl: string; contentType?: string }>(
+    file: File,
+    presigned: T
+  ): Observable<T> {
+    const headers = new HttpHeaders({
+      'Content-Type': presigned.contentType || file.type || 'application/octet-stream'
+    });
+    return this.rawHttp.put(presigned.uploadUrl, file, { headers, responseType: 'text' }).pipe(
+      map(() => presigned),
+      catchError((err) => {
+        const message =
+          err?.status === 0
+            ? 'Cloudflare R2 upload failed or was blocked by CORS. Upload aborted.'
+            : `Cloudflare R2 upload failed (${err?.status || 'error'}). Upload aborted.`;
+        return throwError(() => ({
+          error: { error: message },
+          message,
+          status: err?.status || 500,
+          originalError: err
+        }));
+      })
     );
   }
 
-  uploadDocuments(files: File[], bookingId?: string | number): Observable<{ count: number; files: Array<{ url: string; filename: string }>; urls: string[]; documents?: string[] }> {
+  uploadSingle(file: File): Observable<{ url: string; filePath?: string; filename: string }> {
+    return this.uploadMultiple([file]).pipe(
+      map(res => ({
+        url: res.urls?.[0] || res.files?.[0]?.filePath || res.files?.[0]?.url || '',
+        filePath: res.files?.[0]?.filePath,
+        filename: res.files?.[0]?.filename || file.name
+      }))
+    );
+  }
+
+  uploadMultiple(
+    files: File[],
+    bookingId?: string | number
+  ): Observable<{ count: number; files: Array<{ url: string; filePath?: string; publicUrl?: string; filename: string }>; urls: string[]; documents?: string[] }> {
+    if (!files || files.length === 0) {
+      return of({ count: 0, files: [], urls: [] });
+    }
+
+    return this.presignUploads(files, 'uploads').pipe(
+      switchMap((presignRes) => {
+        const items = presignRes?.items || [];
+        if (items.length !== files.length) {
+          return throwError(() => ({ error: { error: 'Failed to prepare Cloudflare R2 upload URLs.' } }));
+        }
+        return forkJoin(items.map((item, idx) => this.uploadFileDirectToR2(files[idx], item)));
+      }),
+      switchMap((uploadedItems) => {
+        const uploadedList = uploadedItems.map(item => ({
+          url: item.publicUrl || item.filePath,
+          filePath: item.filePath,
+          publicUrl: item.publicUrl,
+          filename: item.fileName
+        }));
+
+        if (bookingId) {
+          return this.http.post<{
+            count: number;
+            files: Array<{ url: string; filePath?: string; publicUrl?: string; filename: string }>;
+            urls: string[];
+            documents?: string[];
+          }>(this.url('/api/uploads/attach'), {
+            bookingId,
+            paths: uploadedItems.map(i => i.filePath)
+          });
+        }
+
+        return of({
+          count: uploadedList.length,
+          files: uploadedList,
+          urls: uploadedList.map(i => i.filePath)
+        });
+      })
+    );
+  }
+
+  uploadDocuments(
+    files: File[],
+    bookingId?: string | number
+  ): Observable<{ count: number; files: Array<{ url: string; filePath?: string; filename: string }>; urls: string[]; documents?: string[] }> {
     return this.uploadMultiple(files, bookingId);
   }
 

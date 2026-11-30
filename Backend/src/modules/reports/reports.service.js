@@ -1,5 +1,11 @@
 import { pool } from '../../../db.js';
 
+function toPositiveIntOrNull(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const parsed = Number.parseInt(String(value), 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
 export class ReportsService {
   /**
    * Fetch activity report metrics grouped by day/week/month/year using get_booking_reports SP
@@ -7,7 +13,7 @@ export class ReportsService {
    * @param {Object} params
    * @param {number|null} params.roleId - 1 (Company), 2 (Coordinator), 3 (Branch Head)
    * @param {number|null} params.loginId - Current logged-in user id
-   * @param {number|null} params.assignedHeadDistrictId - District ID assigned to Branch Head
+   * @param {number|null} params.assignedHeadDistrictId - Optional District ID filter (Role 1 & 2)
    * @param {string|null} params.dateFrom - Start date (YYYY-MM-DD)
    * @param {string|null} params.dateTo - End date (YYYY-MM-DD)
    */
@@ -18,12 +24,9 @@ export class ReportsService {
     dateFrom = null,
     dateTo = null
   } = {}) {
-    const roleIdNum = roleId != null && roleId !== '' ? parseInt(roleId, 10) : null;
-    const loginIdNum = loginId != null && loginId !== '' ? parseInt(loginId, 10) : null;
-    const districtIdNum =
-      assignedHeadDistrictId != null && assignedHeadDistrictId !== ''
-        ? parseInt(assignedHeadDistrictId, 10)
-        : null;
+    const roleIdNum = toPositiveIntOrNull(roleId);
+    const loginIdNum = toPositiveIntOrNull(loginId);
+    const districtIdNum = toPositiveIntOrNull(assignedHeadDistrictId);
 
     const [results] = await pool.query(
       'CALL get_booking_reports(?, ?, ?, ?, ?)',

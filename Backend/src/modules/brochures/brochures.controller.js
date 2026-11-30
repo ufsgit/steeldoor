@@ -1,7 +1,8 @@
 import path from 'path';
-import fs from 'fs';
 import { brochuresService } from './brochures.service.js';
 import { toPublicFileUrl } from '../../utils/fileUrl.util.js';
+import { validateUploadMetadata } from '../../utils/fileValidation.util.js';
+import { deleteR2Object, extractR2ObjectKey } from '../../utils/r2Storage.util.js';
 
 export class BrochuresController {
   /**
@@ -16,10 +17,9 @@ export class BrochuresController {
 
       const { rows, pagination } = await brochuresService.getAll({ search, page, limit });
 
-      // Return complete public file URLs directly from backend
       const formatted = rows.map(item => ({
         ...item,
-        file_url: toPublicFileUrl(`/uploads/brochures/${item.file_name}`, req)
+        file_url: toPublicFileUrl(item.file_path || `/uploads/brochures/${item.file_name}`, req)
       }));
 
       return res.json({
@@ -35,51 +35,60 @@ export class BrochuresController {
 
   /**
    * POST /api/brochures
-   * Upload a new brochure document with title and description
+   * Save brochure metadata & Cloudflare R2 path in MySQL (no file stored on backend)
    */
   async upload(req, res, next) {
+    const rawFilePath = req.body?.filePath ?? req.body?.file_path ?? req.body?.url ?? '';
+    const objectKey = extractR2ObjectKey(String(rawFilePath));
+
     try {
-      if (!req.file) {
-        return res.status(400).json({ error: 'No document file uploaded. Please select a PDF or document.' });
+      if (!objectKey) {
+        return res.status(400).json({
+          error: 'Valid Cloudflare R2 filePath is required. Upload directly to Cloudflare R2 first.'
+        });
       }
 
-      const file = req.file;
-      const title = (req.body.title || '').trim() || path.parse(file.originalname).name;
-      const description = (req.body.description || '').trim();
-      const uploadedBy = req.user?.id || null;
+      const originalName = (req.body?.originalName ?? req.body?.original_name ?? path.basename(objectKey)).trim();
+      const storedFileName = (req.body?.fileName ?? req.body?.file_name ?? path.basename(objectKey)).trim();
+      const fileSize = req.body?.fileSize ?? req.body?.file_size ?? null;
+      const mimeType = (req.body?.mimeType ?? req.body?.mime_type ?? req.body?.contentType ?? 'application/pdf').trim();
 
-      const relativePath = `uploads/brochures/${file.filename}`;
+      validateUploadMetadata({
+        fileName: originalName || storedFileName,
+        contentType: mimeType,
+        fileSize,
+        folder: 'uploads/brochures'
+      });
+
+      const title = (req.body?.title || '').trim() || path.parse(originalName).name;
+      const description = (req.body?.description || '').trim();
+      const uploadedBy = req.user?.id || null;
 
       const created = await brochuresService.create({
         title,
         description,
-        fileName: file.filename,
-        originalName: file.originalname,
-        filePath: relativePath,
-        fileSize: file.size,
-        mimeType: file.mimetype,
+        fileName: storedFileName,
+        originalName,
+        filePath: objectKey,
+        fileSize: fileSize ? Number(fileSize) : null,
+        mimeType,
         uploadedBy
       });
 
       return res.status(201).json({
         success: true,
-        message: 'Brochure document uploaded successfully',
+        message: 'Brochure document saved successfully',
         data: {
           ...created,
-          file_url: toPublicFileUrl(`/uploads/brochures/${file.filename}`, req)
+          file_url: toPublicFileUrl(`/${objectKey}`, req)
         }
       });
     } catch (err) {
-      // Remove uploaded file if database insert failed (e.g. duplicate name)
-      if (req.file?.path && fs.existsSync(req.file.path)) {
-        try {
-          fs.unlinkSync(req.file.path);
-        } catch (unlinkErr) {
-          console.warn('[Brochures] Failed to remove orphan upload on error:', unlinkErr.message);
-        }
+      if (objectKey) {
+        await deleteR2Object(objectKey);
       }
-      return res.status(err.statusCode || 400).json({
-        error: err.message || 'Failed to upload brochure document.'
+      return res.status(err.statusCode || err.status || 400).json({
+        error: err.message || 'Failed to save brochure document.'
       });
     }
   }
@@ -108,7 +117,7 @@ export class BrochuresController {
 
   /**
    * GET /api/brochures/:id/download
-   * Direct download stream
+   * Redirect directly to Cloudflare R2 public URL
    */
   async download(req, res, next) {
     try {
@@ -119,20 +128,9 @@ export class BrochuresController {
         return res.status(404).json({ error: 'Brochure not found' });
       }
 
-      // Check both Backend/uploads/brochures and root uploads/brochures
-      const candidates = [
-        path.join(process.cwd(), 'Backend', 'uploads', 'brochures', brochure.file_name),
-        path.join(process.cwd(), 'uploads', 'brochures', brochure.file_name),
-        path.join(process.cwd(), brochure.file_path)
-      ];
-
-      let targetPath = candidates.find(p => fs.existsSync(p));
-
-      if (!targetPath) {
-        return res.status(404).json({ error: 'Brochure file not found on disk' });
-      }
-
-      return res.download(targetPath, brochure.original_name);
+      const targetPath = brochure.file_path || `/uploads/brochures/${brochure.file_name}`;
+      const publicUrl = toPublicFileUrl(targetPath, req);
+      return res.redirect(302, publicUrl);
     } catch (err) {
       next(err);
     }
@@ -140,4 +138,3 @@ export class BrochuresController {
 }
 
 export const brochuresController = new BrochuresController();
-

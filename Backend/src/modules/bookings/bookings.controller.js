@@ -1,80 +1,40 @@
 import { bookingsService } from './bookings.service.js';
 import { normalizeRelativeUploadPath } from '../../utils/fileUrl.util.js';
-import fs from 'fs';
-import path from 'path';
 
 /**
- * Helper to ensure any uploaded files or base64 data URLs in documents
- * are physically written to the Backend/uploads directory.
+ * Normalize booking document paths/URLs strictly (no backend disk writes or base64 uploads).
  */
-function processIncomingDocuments(rawDocs, reqFiles = []) {
-  const uploadsDir = fs.existsSync(path.join(process.cwd(), 'uploads'))
-    ? path.join(process.cwd(), 'uploads')
-    : (fs.existsSync(path.join(process.cwd(), 'Backend', 'uploads'))
-        ? path.join(process.cwd(), 'Backend', 'uploads')
-        : path.join(process.cwd(), 'uploads'));
-
-  if (!fs.existsSync(uploadsDir)) {
-    fs.mkdirSync(uploadsDir, { recursive: true });
-  }
-
+function processIncomingDocuments(rawDocs) {
   const processed = [];
+  if (!rawDocs) return processed;
 
-  // 1. Add any files uploaded via multipart/form-data
-  const filesList = Array.isArray(reqFiles) ? reqFiles : (reqFiles ? Object.values(reqFiles).flat() : []);
-  if (filesList.length > 0) {
-    for (const f of filesList) {
-      if (f && f.filename) {
-        processed.push(`/uploads/${f.filename}`);
-      }
-    }
-  }
-
-  // 2. Process documents array / strings
-  if (rawDocs) {
-    let list = rawDocs;
-    if (typeof rawDocs === 'string') {
-      try {
-        const parsed = JSON.parse(rawDocs);
-        list = Array.isArray(parsed) ? parsed : [rawDocs];
-      } catch {
-        list = [rawDocs];
-      }
-    } else if (!Array.isArray(rawDocs)) {
+  let list = rawDocs;
+  if (typeof rawDocs === 'string') {
+    try {
+      const parsed = JSON.parse(rawDocs);
+      list = Array.isArray(parsed) ? parsed : [rawDocs];
+    } catch {
       list = [rawDocs];
     }
+  } else if (!Array.isArray(rawDocs)) {
+    list = [rawDocs];
+  }
 
-    for (let i = 0; i < list.length; i++) {
-      const item = list[i];
-      if (typeof item !== 'string' || !item.trim()) continue;
+  for (const item of list) {
+    if (typeof item !== 'string' || !item.trim()) continue;
+    const trimmed = item.trim();
 
-      // Check if it is a base64 Data URL (images, PDFs, documents)
-      if (item.startsWith('data:')) {
-        try {
-          const matches = item.match(/^data:([a-zA-Z0-9.+/-]+);base64,(.+)$/);
-          if (matches) {
-            const mime = matches[1].toLowerCase();
-            let ext = 'bin';
-            if (mime.includes('pdf')) ext = 'pdf';
-            else if (mime.includes('png')) ext = 'png';
-            else if (mime.includes('jpeg') || mime.includes('jpg')) ext = 'jpg';
-            else if (mime.includes('webp')) ext = 'webp';
-            else if (mime.includes('text') || mime.includes('plain')) ext = 'txt';
+    if (trimmed.startsWith('data:')) {
+      const err = new Error(
+        'Direct base64 document uploads to backend are disabled. Upload directly to Cloudflare R2 via POST /api/uploads/presign and submit file paths.'
+      );
+      err.status = 400;
+      throw err;
+    }
 
-            const buffer = Buffer.from(matches[2], 'base64');
-            const filename = `${Date.now()}-${i}-${Math.round(Math.random() * 1e5)}.${ext}`;
-            const filePath = path.join(uploadsDir, filename);
-            fs.writeFileSync(filePath, buffer);
-            processed.push(`/uploads/${filename}`);
-            continue;
-          }
-        } catch (err) {
-          console.warn('[Uploads] Error saving base64 document:', err.message);
-        }
-      }
-
-      // Normal URL or relative path -> store clean relative /uploads/... path in DB
-      processed.push(normalizeRelativeUploadPath(item));
+    const normalized = normalizeRelativeUploadPath(trimmed);
+    if (normalized && !processed.includes(normalized)) {
+      processed.push(normalized);
     }
   }
 
@@ -146,7 +106,7 @@ export class BookingsController {
       const isBranchHead = roleId === 3;
 
       const rawDocs = req.body.documents ?? req.body.doorDetails?.documents ?? req.body.doorDetails?.images ?? [];
-      const savedDocs = processIncomingDocuments(rawDocs, req.files);
+      const savedDocs = processIncomingDocuments(rawDocs);
 
       const bookingData = {
         ...req.body,
@@ -185,7 +145,7 @@ export class BookingsController {
       const roleId = Number(user.roleId ?? user.dbRoleId ?? req.body.loginRoleId ?? req.body.login_role_id ?? null);
 
       const rawDocs = req.body.documents ?? req.body.doorDetails?.documents ?? req.body.doorDetails?.images;
-      const savedDocs = rawDocs !== undefined ? processIncomingDocuments(rawDocs, req.files) : undefined;
+      const savedDocs = rawDocs !== undefined ? processIncomingDocuments(rawDocs) : undefined;
 
       const updateData = {
         ...req.body,

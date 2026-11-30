@@ -1,4 +1,5 @@
 import { areasService } from './areas.service.js';
+import { resolveAuthUserContext } from '../../utils/authUser.util.js';
 
 export class AreasController {
   async getHierarchy(req, res, next) {
@@ -13,11 +14,19 @@ export class AreasController {
 
   async getAreas(req, res, next) {
     try {
-      const districtId = req.query.districtId || req.query.district_id;
+      const { roleId, loginId } = resolveAuthUserContext(req);
+      const districtId = req.query.districtId || req.query.district_id || null;
+      const search = req.query.search || null;
+
+      if (roleId === 3) {
+        const areas = await areasService.getBranchHeadAssignedAreas(districtId, search, roleId, loginId);
+        return res.json({ success: true, data: areas });
+      }
+
       if (!districtId) {
         return res.status(400).json({ error: 'Query parameter "districtId" is required.' });
       }
-      const search = req.query.search || null;
+
       const areas = await areasService.getAreasByDistrict(districtId, search);
       res.json({ success: true, data: areas });
     } catch (err) {

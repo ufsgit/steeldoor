@@ -59,17 +59,12 @@ import { ServiceItem } from '../../../core/models';
               </div>
             </div>
 
-            <!-- Price & Action -->
-            <div class="pt-4 border-t border-border flex items-center justify-between">
-              <div>
-                <div class="text-[10px] text-text-muted uppercase">Fitting Charge</div>
-                <div class="text-base font-extrabold text-primary">{{ service.startingPrice }}</div>
-              </div>
-
+            <!-- Action -->
+            <div class="pt-4 border-t border-border flex items-center justify-end">
               <a
                 routerLink="/bookings/new"
                 [queryParams]="{ service: service.doorType }"
-                class="px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-hover text-text-inverted text-xs font-bold shadow-soft transition-all"
+                class="w-full text-center px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-hover text-text-inverted text-xs font-bold shadow-soft transition-all"
               >
                 Book Installation
               </a>

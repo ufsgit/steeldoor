@@ -309,10 +309,10 @@ import { environment } from '../../../../../environments/environment';
 
                   <!-- F · STATUS (Soft rounded-rectangle badges matching Image 1) -->
                   <td class="py-2 px-3.5 whitespace-nowrap" [class.border-b]="!last" [class.border-gray-200]="!last">
-                    <!-- NEW (Soft FitMate red rounded rectangle) -->
+                    <!-- NEW (Soft #3b82f6 blue rounded rectangle) -->
                     @if (isStatus(b, 'NEW')) {
-                      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-[13px] font-semibold bg-[#fef2f2] text-[#c5161b]">
-                        <span class="w-2 h-2 rounded-full bg-[#ea1f25]"></span>
+                      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-[13px] font-semibold bg-[#eff6ff] text-[#3b82f6]">
+                        <span class="w-2 h-2 rounded-full bg-[#3b82f6]"></span>
                         <span>NEW</span>
                       </span>
                     }
@@ -365,10 +365,17 @@ import { environment } from '../../../../../environments/environment';
                       </span>
                     }
 
-                    <!-- Fallback if any other custom status -->
+                    <!-- Fallback if any other custom/dynamic DB status (e.g. Called) -->
                     @if (!isKnownStatus(b)) {
-                      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-[13px] font-semibold bg-gray-100 text-gray-700">
-                        <span class="w-2 h-2 rounded-full bg-gray-400"></span>
+                      <span
+                        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-[13px] font-semibold"
+                        [style.backgroundColor]="getStatusBgTint(b.status)"
+                        [style.color]="getStatusColorCode(b.status)"
+                      >
+                        <span
+                          class="w-2 h-2 rounded-full"
+                          [style.backgroundColor]="getStatusColorCode(b.status)"
+                        ></span>
                         <span>{{ b.status || 'NEW' }}</span>
                       </span>
                     }
@@ -961,13 +968,10 @@ import { environment } from '../../../../../environments/environment';
             <!-- Modal Header -->
             <div class="flex items-center justify-between border-b border-gray-100 pb-3">
               <div class="flex items-center gap-2">
-                <span class="w-8 h-8 rounded-full flex items-center justify-center"
-                  [ngClass]="{
-                    'bg-blue-100 text-blue-700': pendingStatusChange() === 'Scheduled',
-                    'bg-emerald-100 text-[#137333]': pendingStatusChange() === 'Completed',
-                    'bg-rose-100 text-rose-700': pendingStatusChange() === 'Cancelled',
-                    'bg-gray-100 text-gray-700': pendingStatusChange() === 'New'
-                  }"
+                <span
+                  class="w-8 h-8 rounded-full flex items-center justify-center"
+                  [style.backgroundColor]="getStatusBgTint(pendingStatusChange())"
+                  [style.color]="getStatusColorCode(pendingStatusChange())"
                 >
                   <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
@@ -1051,17 +1055,13 @@ import { environment } from '../../../../../environments/environment';
               <button
                 type="button"
                 (click)="confirmStatusChange()"
-                [disabled]="isSubmittingStatus() || !statusBranchHeadName || (pendingStatusChange() === 'Scheduled' && !statusScheduleDate)"
-                class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white shadow-sm transition-all cursor-pointer disabled:opacity-50"
-                [ngClass]="{
-                  'bg-blue-600 hover:bg-blue-700': pendingStatusChange() === 'Scheduled',
-                  'bg-emerald-600 hover:bg-emerald-700': pendingStatusChange() === 'Completed',
-                  'bg-[#ea1f25] hover:bg-[#c5161b]': pendingStatusChange() === 'New',
-                  'bg-rose-600 hover:bg-rose-700': pendingStatusChange() === 'Cancelled'
-                }"
+                [disabled]="isSubmittingStatus() || !statusBranchHeadName || (isDateRequiredForPendingStatus() && !statusScheduleDate)"
+                class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold shadow-sm transition-all cursor-pointer disabled:opacity-50 hover:opacity-90 bg-[#ea1f25] text-white"
+                [style.background-color]="getStatusColorCode(pendingStatusChange())"
+                [style.color]="getStatusContrastTextColor(pendingStatusChange())"
               >
                 @if (isSubmittingStatus()) {
-                  <svg class="animate-spin w-3.5 h-3.5 text-white" fill="none" viewBox="0 0 24 24">
+                  <svg class="animate-spin w-3.5 h-3.5 text-current" fill="none" viewBox="0 0 24 24">
                     <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
                     <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
                   </svg>
@@ -1894,6 +1894,44 @@ export class AdminBookingsComponent implements OnInit {
   }
 
   
+  getStatusColorCode(statusName?: string | null): string {
+    const s = (statusName || '').trim().toLowerCase();
+    if (!s) return '#ea1f25';
+
+    const matched = this.statusOptionsList().find(
+      o => (o.code && o.code.trim().toLowerCase() === s) ||
+           (o.label && o.label.trim().toLowerCase() === s)
+    );
+    const rawColor = (matched?.colorCode || (matched as any)?.color_code || '').trim();
+    if (rawColor) {
+      return rawColor.startsWith('#') || rawColor.startsWith('rgb') ? rawColor : `#${rawColor}`;
+    }
+
+    if (s === 'new') return '#3b82f6';
+    if (s === 'scheduled') return '#7c3aed';
+    if (s === 'completed' || s === 'finished') return '#10b981';
+    if (s === 'cancelled' || s === 'rejected') return '#ef4444';
+    if (s === 'called') return '#27c8f5';
+    return '#ea1f25';
+  }
+
+  getStatusContrastTextColor(statusName?: string | null): string {
+    const hex = this.getStatusColorCode(statusName).replace('#', '');
+    if (hex.length === 6) {
+      const r = parseInt(hex.slice(0, 2), 16);
+      const g = parseInt(hex.slice(2, 4), 16);
+      const b = parseInt(hex.slice(4, 6), 16);
+      const yiq = (r * 299 + g * 587 + b * 114) / 1000;
+      if (!isNaN(yiq) && yiq >= 155) return '#0f172a';
+    }
+    return '#ffffff';
+  }
+
+  getStatusBgTint(statusName?: string | null): string {
+    const color = this.getStatusColorCode(statusName);
+    return color.startsWith('#') && color.length === 7 ? `${color}18` : '#f3f4f6';
+  }
+
   isDateRequiredForPendingStatus(): boolean {
     const s = this.pendingStatusChange();
     if (!s) return false;
@@ -2087,19 +2125,22 @@ export class AdminBookingsComponent implements OnInit {
 
   getFullFileUrl(filePath: string): string {
     if (!filePath) return '';
+    const trimmed = filePath.trim();
     const baseApi = environment.apiUrl ? environment.apiUrl.replace(/\/api\/?$/, '') : '';
-    const uploadMatch = filePath.match(/^https?:\/\/[^/]+(\/uploads\/.+)$/i);
-    if (uploadMatch && !environment.production && baseApi.includes('localhost')) {
-      return `${baseApi}${uploadMatch[1]}`;
+    const configuredFileUrl = (environment.fileUrl || baseApi || 'https://steeldoorapi.ufstech.co.in').replace(/\/$/, '');
+
+    // Rewrite stale localhost URLs using the configured R2/file base URL
+    const localUploadMatch = trimmed.match(/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(\/uploads\/.+)$/i);
+    if (localUploadMatch) {
+      return `${configuredFileUrl}${localUploadMatch[1]}`;
     }
-    if (filePath.startsWith('http://') || filePath.startsWith('https://')) {
-      return filePath;
+
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed;
     }
-    const cleanPath = filePath.startsWith('/') ? filePath : `/${filePath}`;
-    const base = (!environment.production && baseApi.includes('localhost'))
-      ? baseApi
-      : (environment.fileUrl || 'https://steeldoorapi.ufstech.co.in').replace(/\/$/, '');
-    return `${base}${cleanPath}`;
+
+    const cleanPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+    return `${configuredFileUrl}${cleanPath}`;
   }
 
   isImageFile(filePath: string): boolean {

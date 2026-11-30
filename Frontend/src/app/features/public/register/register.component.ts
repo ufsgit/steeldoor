@@ -245,7 +245,7 @@ function phoneValidator(control: AbstractControl) {
 
         <div class="pt-2 text-center text-xs text-text-muted">
           Already registered?
-          <a routerLink="/" class="text-primary font-bold hover:underline">Sign in here</a>
+          <a routerLink="/login" class="text-primary font-bold hover:underline">Sign in here</a>
         </div>
       </div>
     </div>

@@ -731,17 +731,16 @@ DELIMITER ;
 DELIMITER $$
 CREATE DEFINER=`root`@`localhost` PROCEDURE `get_dashboard_metrics`(
     IN p_period                    VARCHAR(20),  -- Filter: 'all', 'this_month', 'last_30_days' (default: 'this_month')
-    IN p_role_id                   INT,          -- Optional Role ID: 1 (Company), 2 (Coordinator), 3 (Branch Head), 4 (Dealer), 5 (Customer)
-    IN p_login_id                  INT,          -- Optional Login User ID
-    IN p_assigned_head_district_id INT,          -- Optional Assigned Head District ID filter
+    IN p_role_id                   INT,          -- Role ID: 1 (Company), 2 (Coordinator), 3 (Branch Head), 4 (Dealer), 5 (Customer)
+    IN p_login_id                  INT,          -- Login User ID
+    IN p_assigned_head_district_id INT,          -- Optional District ID filter (applied only for non-Role 3)
     IN p_date_from                 DATE,         -- Optional Custom Start Date
     IN p_date_to                   DATE          -- Optional Custom End Date
 )
 BEGIN
-    DECLARE v_from_date                 DATE DEFAULT NULL;
-    DECLARE v_to_date                   DATE DEFAULT NULL;
-    DECLARE v_assigned_head_district_id INT DEFAULT p_assigned_head_district_id;
-    DECLARE v_period                    VARCHAR(20) DEFAULT 'this_month';
+    DECLARE v_from_date DATE DEFAULT NULL;
+    DECLARE v_to_date   DATE DEFAULT NULL;
+    DECLARE v_period    VARCHAR(20) DEFAULT 'this_month';
 
     -- 1. Standardize period preset
     IF p_period IS NOT NULL AND TRIM(p_period) != '' THEN
@@ -760,7 +759,6 @@ BEGIN
         SET v_to_date   = NULL;
     END IF;
 
-    -- Custom explicit date arguments override preset
     IF p_date_from IS NOT NULL THEN
         SET v_from_date = p_date_from;
     END IF;
@@ -768,97 +766,55 @@ BEGIN
         SET v_to_date = p_date_to;
     END IF;
 
-    -- 3. Auto-resolve Branch Head (Role 3) district if not supplied
-    IF p_role_id = 3 AND (v_assigned_head_district_id IS NULL OR v_assigned_head_district_id <= 0) AND p_login_id IS NOT NULL THEN
-        SELECT district_id INTO v_assigned_head_district_id
-        FROM users
-        WHERE id = p_login_id AND is_deleted = 0
-        LIMIT 1;
-    END IF;
-
-    -- 4. Calculate Metric Cards
+    -- 3. Calculate ONLY the 4 Metric Cards (Role 3 scoped by area_assigned + branch_head_id)
     SELECT 
-        -- Card: New Bookings (Status NEW within last 24 hours)
         COUNT(CASE 
-            WHEN UPPER(TRIM(status_code)) = 'NEW' 
-                 AND created_at >= NOW() - INTERVAL 24 HOUR 
+            WHEN UPPER(TRIM(b.status_code)) = 'NEW' 
+                 AND b.created_at >= NOW() - INTERVAL 24 HOUR 
             THEN 1 
         END) AS new_bookings,
 
-        -- Card: Pending Bookings (Status NEW older than 24 hours)
         COUNT(CASE 
-            WHEN UPPER(TRIM(status_code)) = 'NEW' 
-                 AND created_at < NOW() - INTERVAL 24 HOUR 
+            WHEN UPPER(TRIM(b.status_code)) = 'NEW' 
+                 AND b.created_at < NOW() - INTERVAL 24 HOUR 
             THEN 1 
         END) AS pending_bookings,
 
-        -- Card: Total Scheduled Bookings
         COUNT(CASE 
-            WHEN UPPER(TRIM(status_code)) IN ('SCHEDULED', 'ACCEPTED') 
+            WHEN UPPER(TRIM(b.status_code)) IN ('SCHEDULED', 'ACCEPTED') 
             THEN 1 
         END) AS scheduled_bookings,
 
-        -- Card: Today's Scheduled (schedule_date = today)
         COUNT(CASE 
-            WHEN UPPER(TRIM(status_code)) IN ('SCHEDULED', 'ACCEPTED') 
-                 AND schedule_date = CURRENT_DATE 
+            WHEN UPPER(TRIM(b.status_code)) IN ('COMPLETED', 'FINISHED') 
             THEN 1 
-        END) AS today_scheduled_bookings,
-
-        -- Card: Upcoming Installations (schedule_date > today)
-        COUNT(CASE 
-            WHEN UPPER(TRIM(status_code)) IN ('SCHEDULED', 'ACCEPTED') 
-                 AND schedule_date > CURRENT_DATE 
-            THEN 1 
-        END) AS upcoming_installations,
-
-        -- Card: Delayed Bookings (schedule_date < today)
-        COUNT(CASE 
-            WHEN UPPER(TRIM(status_code)) IN ('SCHEDULED', 'ACCEPTED') 
-                 AND schedule_date < CURRENT_DATE 
-            THEN 1 
-        END) AS delayed_bookings,
-
-        -- Card: Completed Bookings
-        COUNT(CASE 
-            WHEN UPPER(TRIM(status_code)) IN ('COMPLETED', 'FINISHED') 
-            THEN 1 
-        END) AS completed_bookings,
-
-        -- Card: Cancelled Bookings
-        COUNT(CASE 
-            WHEN UPPER(TRIM(status_code)) IN ('CANCELLED', 'CANCELED') 
-            THEN 1 
-        END) AS cancelled_bookings,
-
-        -- Aggregate Total Bookings
-        COUNT(*) AS total_bookings,
-
-        -- Metadata returned for UI display
-        v_period                    AS active_period,
-        v_from_date                 AS date_from,
-        v_to_date                   AS date_to
-    FROM bookings
-    WHERE is_deleted = 0
+        END) AS completed_bookings
+    FROM bookings b
+    WHERE b.is_deleted = 0
       -- Role Scoping
       AND (
           p_role_id IS NULL OR p_role_id IN (1, 2)
           OR (p_role_id = 3 AND (
-              branch_head_id = p_login_id 
-              OR assigned_head_district_id = v_assigned_head_district_id
+              b.branch_head_id = p_login_id
+              OR EXISTS (
+                  SELECT 1
+                  FROM area_assigned aa
+                  WHERE aa.user_id = p_login_id
+                    AND aa.area_id = COALESCE(b.assigned_head_area_id, b.area_id)
+              )
           ))
-          OR (p_role_id NOT IN (1, 2, 3) AND login_id = p_login_id)
+          OR (p_role_id NOT IN (1, 2, 3) AND b.login_id = p_login_id)
       )
-      -- District Filter using assigned_head_district_id
+      -- District filter applies only for non-Role 3
       AND (
-          v_assigned_head_district_id IS NULL 
-          OR v_assigned_head_district_id <= 0 
-          OR assigned_head_district_id = v_assigned_head_district_id
+          p_role_id = 3
+          OR p_assigned_head_district_id IS NULL 
+          OR p_assigned_head_district_id <= 0 
+          OR b.assigned_head_district_id = p_assigned_head_district_id
       )
       -- Date Filter
-      AND (v_from_date IS NULL OR DATE(created_at) >= v_from_date)
-      AND (v_to_date IS NULL OR DATE(created_at) <= v_to_date);
-
+      AND (v_from_date IS NULL OR DATE(b.created_at) >= v_from_date)
+      AND (v_to_date IS NULL OR DATE(b.created_at) <= v_to_date);
 END$$
 DELIMITER ;
 

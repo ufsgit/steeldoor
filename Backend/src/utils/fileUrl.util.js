@@ -4,7 +4,7 @@
  */
 
 export function getPublicFileBaseUrl(req = null) {
-  const envUrl = process.env.PUBLIC_FILE_URL || process.env.SHARE_BASE_URL;
+  const envUrl = process.env.R2_PUBLIC_URL || process.env.PUBLIC_FILE_URL || process.env.SHARE_BASE_URL;
   if (envUrl && envUrl.trim()) {
     return envUrl.trim().replace(/\/+$/, '');
   }

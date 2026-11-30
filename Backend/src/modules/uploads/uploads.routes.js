@@ -1,43 +1,29 @@
 import { Router } from 'express';
-import fs from 'fs';
-import { upload, validateUploadedFiles, MAX_FILE_SIZE_ERROR } from './uploads.middleware.js';
+import { optionalAuth } from '../auth/jwt.util.js';
+import { rejectMultipartUploads } from './uploads.middleware.js';
 import { uploadsController } from './uploads.controller.js';
 
 const router = Router();
 
-// Flexible middleware to accept single or multiple files under ANY field name
-// (e.g. 'file', 'files', 'document', 'documents', 'images', 'image', etc.)
-const handleUploads = (req, res, next) => {
-  upload.any()(req, res, (err) => {
-    if (err) {
-      if (err.code === 'LIMIT_FILE_SIZE') {
-        return res.status(400).json({ error: MAX_FILE_SIZE_ERROR });
-      }
-      return res.status(400).json({ error: err.message || 'File upload failed' });
-    }
-    req.files = req.files || [];
-    req.file = req.files[0] || null;
-
-    // Validate each file against its category limit from .env
-    const limitError = validateUploadedFiles(req.files);
-    if (limitError) {
-      req.files.forEach(f => {
-        if (f.path) {
-          try { fs.unlinkSync(f.path); } catch {}
-        }
-      });
-      return res.status(400).json({ error: limitError });
-    }
-
-    next();
-  });
-};
-
-
 // GET /api/uploads/share-config
 router.get('/share-config', (req, res) => uploadsController.getShareConfig(req, res));
 
-// POST /api/uploads/multiple
-router.post('/multiple', handleUploads, (req, res, next) => uploadsController.uploadMultiple(req, res, next));
+// POST /api/uploads/presign - Generate short-lived Cloudflare R2 presigned PUT URL(s)
+router.post('/presign', optionalAuth, rejectMultipartUploads, (req, res, next) =>
+  uploadsController.presign(req, res, next)
+);
+
+// POST /api/uploads/attach - Record R2 uploaded path(s) (optionally append to booking documents)
+router.post('/attach', optionalAuth, rejectMultipartUploads, (req, res, next) =>
+  uploadsController.attachPaths(req, res, next)
+);
+
+// Path-only JSON aliases (rejects direct file uploads to backend disk)
+router.post('/multiple', optionalAuth, rejectMultipartUploads, (req, res, next) =>
+  uploadsController.attachPaths(req, res, next)
+);
+router.post('/single', optionalAuth, rejectMultipartUploads, (req, res, next) =>
+  uploadsController.attachPaths(req, res, next)
+);
 
 export default router;

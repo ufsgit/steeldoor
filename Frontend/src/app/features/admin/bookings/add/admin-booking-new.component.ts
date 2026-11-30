@@ -27,7 +27,7 @@ import { District, AreaItem, Booking, CreateBookingPayload } from '../../../../c
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"/>
             </svg>
-            <span>{{ authService.isAuthenticated() ? 'Back to Bookings' : 'Back to Home' }}</span>
+            <span>{{ backButtonLabel }}</span>
           </button>
           <h1 class="text-2xl font-bold text-gray-900 tracking-tight">New Booking</h1>
         </div>
@@ -276,6 +276,40 @@ export class BookingNewComponent implements OnInit {
   private router = inject(Router);
   private title = inject(Title);
 
+  readonly returnUrl: string;
+  private readonly openedFromAdmin: boolean;
+
+  constructor() {
+    const currentNav = this.router.getCurrentNavigation();
+    const prevNav = currentNav?.previousNavigation;
+    const rawPrev = prevNav?.finalUrl?.toString() || prevNav?.extractedUrl?.toString() || '';
+    const navTarget = currentNav?.extractedUrl?.toString() || currentNav?.finalUrl?.toString() || '';
+    const hashPath = (typeof window !== 'undefined' && window.location.hash)
+      ? window.location.hash.replace(/^#/, '')
+      : '';
+    const targetUrl = navTarget || hashPath || this.router.url || '';
+    const isAdminRoute = targetUrl.startsWith('/admin');
+
+    const prevBasePath = rawPrev.split('?')[0].split('#')[0];
+    const isValidPrev = Boolean(
+      rawPrev &&
+      prevBasePath !== '/bookings/new' &&
+      prevBasePath !== '/admin/bookings/new' &&
+      prevBasePath !== '/services' &&
+      prevBasePath !== '/book-now' &&
+      prevBasePath !== '/login'
+    );
+
+    this.returnUrl = isValidPrev ? rawPrev : (isAdminRoute ? '/admin/bookings' : '/');
+    this.openedFromAdmin = this.returnUrl.startsWith('/admin');
+  }
+
+  get backButtonLabel(): string {
+    if (this.returnUrl === '/') return 'Back to Home';
+    if (this.returnUrl.startsWith('/admin')) return 'Back to Bookings';
+    return 'Back';
+  }
+
   // Form Fields matching create_booking SP
   name: string = '';
   mobile: string = '';
@@ -452,11 +486,7 @@ export class BookingNewComponent implements OnInit {
   }
 
   goBack(): void {
-    if (this.authService.isAuthenticated()) {
-      this.router.navigate(['/admin/bookings']);
-    } else {
-      this.router.navigate(['/']);
-    }
+    this.router.navigateByUrl(this.returnUrl);
   }
 
   saveBooking(): void {
@@ -549,20 +579,25 @@ export class BookingNewComponent implements OnInit {
     this.dataService.createBooking(payload).subscribe({
       next: () => {
         this.isSubmitting = false;
-        if (this.authService.isAuthenticated()) {
+        if (this.openedFromAdmin) {
           this.toast.success(
             'The new booking has been saved and added to your bookings list.',
             'Booking Created!'
           );
-          this.router.navigate(['/admin/bookings']);
+        } else if (this.authService.isAuthenticated()) {
+          this.toast.success(
+            'The new booking has been saved successfully.',
+            'Booking Completed!',
+            6000
+          );
         } else {
           this.toast.success(
             'Your booking has been completed successfully. Our agent will contact you as soon as possible.',
             'Booking Completed!',
             6000
           );
-          this.router.navigate(['/']);
         }
+        this.router.navigateByUrl(this.returnUrl);
       },
       error: err => {
         this.isSubmitting = false;

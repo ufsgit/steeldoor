@@ -1,8 +1,9 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { Observable } from 'rxjs';
-import { map } from 'rxjs/operators';
+import { Observable, throwError } from 'rxjs';
+import { map, switchMap } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
+import { DataService } from '../data.service';
 
 export interface Brochure {
   id: number;
@@ -40,6 +41,7 @@ export interface BrochuresResponse {
 })
 export class BrochuresService {
   private http = inject(HttpClient);
+  private dataService = inject(DataService);
   private apiUrl = `${environment.apiUrl.replace(/\/$/, '')}/brochures`;
 
   /**
@@ -63,17 +65,29 @@ export class BrochuresService {
   }
 
   /**
-   * Upload a new brochure with title, description and file
+   * Upload a new brochure directly to Cloudflare R2 first, then save metadata/path in Backend DB.
+   * Aborts cleanly before saving DB metadata if presign or R2 upload fails.
    */
   uploadBrochure(title: string, description: string, file: File): Observable<Brochure> {
-    const formData = new FormData();
-    formData.append('title', title);
-    if (description) {
-      formData.append('description', description);
-    }
-    formData.append('file', file);
-
-    return this.http.post<{ success: boolean; data: Brochure }>(this.apiUrl, formData).pipe(
+    return this.dataService.presignUploads([file], 'uploads/brochures', { title }).pipe(
+      switchMap((presignRes) => {
+        const item = presignRes?.items?.[0];
+        if (!item?.uploadUrl) {
+          return throwError(() => ({ error: { error: 'Failed to prepare Cloudflare R2 upload URL.' } }));
+        }
+        return this.dataService.uploadFileDirectToR2(file, item);
+      }),
+      switchMap((uploaded) =>
+        this.http.post<{ success: boolean; data: Brochure }>(this.apiUrl, {
+          title,
+          description,
+          fileName: uploaded.fileName,
+          originalName: uploaded.originalName,
+          filePath: uploaded.filePath,
+          fileSize: uploaded.fileSize ?? file.size,
+          mimeType: uploaded.contentType
+        })
+      ),
       map(res => res.data)
     );
   }
@@ -128,17 +142,17 @@ export class BrochuresService {
     const rawPath = brochure.file_url || brochure.file_path || `/uploads/brochures/${brochure.file_name}`;
     if (!rawPath) return '';
 
-    const baseApi = environment.apiUrl ? environment.apiUrl.replace(/\/api\/?$/, '') : '';
-    const uploadMatch = rawPath.match(/^https?:\/\/[^/]+(\/uploads\/.+)$/i);
-    if (uploadMatch && !environment.production && baseApi.includes('localhost')) {
-      return encodeURI(`${baseApi}${uploadMatch[1]}`);
+    const trimmed = rawPath.trim();
+    const base = (environment.fileUrl || 'https://steeldoorapi.ufstech.co.in').replace(/\/+$/, '');
+    const localUploadMatch = trimmed.match(/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(\/uploads\/.+)$/i);
+    if (localUploadMatch) {
+      return encodeURI(`${base}${localUploadMatch[1]}`);
     }
 
-    if (rawPath.startsWith('http://') || rawPath.startsWith('https://')) {
-      return encodeURI(rawPath);
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return encodeURI(trimmed);
     }
-    const cleanPath = rawPath.startsWith('/') ? rawPath.substring(1) : rawPath;
-    const base = (environment.fileUrl || 'https://steeldoorapi.ufstech.co.in').replace(/\/+$/, '');
+    const cleanPath = trimmed.startsWith('/') ? trimmed.substring(1) : trimmed;
     return encodeURI(`${base}/${cleanPath}`);
   }
 }

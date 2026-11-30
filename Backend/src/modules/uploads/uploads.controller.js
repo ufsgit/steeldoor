@@ -4,10 +4,16 @@ import {
   normalizeRelativeUploadPath,
   toPublicFileUrl
 } from '../../utils/fileUrl.util.js';
+import { validateUploadMetadata } from '../../utils/fileValidation.util.js';
+import {
+  buildR2ObjectKey,
+  createPresignedPutUrl
+} from '../../utils/r2Storage.util.js';
+import { brochuresService } from '../brochures/brochures.service.js';
 
 export class UploadsController {
   /**
-   * Appends newly uploaded relative paths to bookings.documents in DB and
+   * Appends newly confirmed relative R2 paths to bookings.documents in DB and
    * returns full public URLs for the response.
    */
   async _appendBookingDocuments(req, relativeUrls) {
@@ -62,29 +68,77 @@ export class UploadsController {
   }
 
   /**
-   * POST /api/uploads/single
-   * Upload a single document or photo
+   * POST /api/uploads/presign
+   * Issues short-lived Cloudflare R2 presigned PUT URL(s) from metadata only.
+   * Zero file bytes are uploaded to or stored on the backend.
    */
-  async uploadSingle(req, res, next) {
+  async presign(req, res, next) {
     try {
-      if (!req.file) {
-        return res.status(400).json({ error: 'No file uploaded. Use field name "file" or "document".' });
+      const defaultFolder = req.body?.folder || req.query?.folder || 'uploads';
+      const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+
+      const rawList = Array.isArray(req.body?.files)
+        ? req.body.files
+        : [
+            {
+              fileName: req.body?.fileName ?? req.body?.filename ?? req.body?.originalname ?? req.body?.name,
+              contentType: req.body?.contentType ?? req.body?.mimetype ?? req.body?.mimeType,
+              fileSize: req.body?.fileSize ?? req.body?.size,
+              folder: defaultFolder
+            }
+          ];
+
+      if (!rawList.length || rawList.length > 10) {
+        return res.status(400).json({ error: 'Provide between 1 and 10 file metadata items to presign.' });
       }
 
-      const file = req.file;
-      const relativeUrl = `/uploads/${file.filename}`;
-      const publicUrl = toPublicFileUrl(relativeUrl, req);
-      const updatedDocuments = await this._appendBookingDocuments(req, [relativeUrl]);
+      const validatedItems = rawList.map(item =>
+        validateUploadMetadata({
+          fileName: item?.fileName ?? item?.filename ?? item?.originalname ?? item?.name,
+          contentType: item?.contentType ?? item?.mimetype ?? item?.mimeType,
+          fileSize: item?.fileSize ?? item?.size,
+          folder: item?.folder || defaultFolder
+        })
+      );
 
-      return res.status(201).json({
+      // Fail early on duplicate brochure title before client uploads anything to Cloudflare R2
+      if (title && validatedItems.some(v => v.folder === 'uploads/brochures')) {
+        const taken = await brochuresService.isTitleTaken(title);
+        if (taken) {
+          return res.status(409).json({
+            error: `A brochure with the name "${title}" already exists. Please choose a unique name.`
+          });
+        }
+      }
+
+      const items = await Promise.all(
+        validatedItems.map(async (meta, idx) => {
+          const { objectKey, storedFileName, relativePath } = buildR2ObjectKey(meta.folder, meta.cleanName);
+          const signed = await createPresignedPutUrl({
+            objectKey,
+            contentType: meta.contentType
+          });
+          const rawItem = rawList[idx] || {};
+          const rawSize = rawItem.fileSize ?? rawItem.size;
+          return {
+            uploadUrl: signed.uploadUrl,
+            key: objectKey,
+            filePath: relativePath,
+            publicUrl: toPublicFileUrl(relativePath, req),
+            fileName: storedFileName,
+            originalName: meta.cleanName,
+            contentType: signed.contentType,
+            fileSize: rawSize !== undefined && rawSize !== null ? Number(rawSize) : null,
+            expiresIn: signed.expiresIn
+          };
+        })
+      );
+
+      const first = items[0];
+      return res.status(200).json({
         success: true,
-        message: 'File uploaded successfully.',
-        url: publicUrl,
-        filename: file.filename,
-        originalname: file.originalname,
-        mimetype: file.mimetype,
-        size: file.size,
-        ...(updatedDocuments ? { documents: updatedDocuments } : {})
+        ...first,
+        items
       });
     } catch (err) {
       next(err);
@@ -92,34 +146,64 @@ export class UploadsController {
   }
 
   /**
-   * POST /api/uploads/multiple
-   * Upload multiple documents or photos (up to 10 files)
-   * If bookingId is provided, automatically appends to the booking's `documents` in DB in 1 single API call
+   * POST /api/uploads/attach (also serves /multiple and /single with path payloads)
+   * Stores only R2 paths in DB (never files).
    */
-  async uploadMultiple(req, res, next) {
+  async attachPaths(req, res, next) {
     try {
-      const files = req.files || [];
-      if (!files.length) {
-        return res.status(400).json({ error: 'No files uploaded. Use field name "files" or "documents".' });
+      const rawPaths =
+        req.body?.paths ??
+        req.body?.urls ??
+        req.body?.documents ??
+        (req.body?.filePath ? [req.body.filePath] : null) ??
+        (req.body?.path ? [req.body.path] : null) ??
+        (req.body?.url ? [req.body.url] : null);
+
+      const list = Array.isArray(rawPaths) ? rawPaths : [];
+      if (list.length === 0) {
+        return res.status(400).json({ error: 'Provide one or more uploaded Cloudflare R2 file paths.' });
       }
 
-      const relativeUrls = files.map(f => `/uploads/${f.filename}`);
-      const uploadedList = files.map(f => ({
-        url: toPublicFileUrl(`/uploads/${f.filename}`, req),
-        filename: f.filename,
-        originalname: f.originalname,
-        mimetype: f.mimetype,
-        size: f.size
-      }));
-      const newUrls = uploadedList.map(f => f.url);
-      const updatedDocuments = await this._appendBookingDocuments(req, relativeUrls);
+      const relativePaths = [];
+      for (const raw of list) {
+        if (typeof raw !== 'string' || !raw.trim()) continue;
+        const trimmed = raw.trim();
+        if (trimmed.startsWith('data:')) {
+          return res.status(400).json({
+            error: 'Base64 uploads to backend are disabled. Upload directly to Cloudflare R2 and submit file paths.'
+          });
+        }
+        const normalized = normalizeRelativeUploadPath(trimmed);
+        const isHttpUrl = /^https?:\/\/[^/\s]+/i.test(normalized);
+        const isSafeUploadPath = /^\/uploads\/.+$/i.test(normalized) && !normalized.includes('..');
+        if (!normalized || (!isHttpUrl && !isSafeUploadPath)) {
+          return res.status(400).json({ error: `Invalid R2 upload path: ${trimmed}` });
+        }
+        if (!relativePaths.includes(normalized)) {
+          relativePaths.push(normalized);
+        }
+      }
 
-      return res.status(201).json({
+      if (relativePaths.length === 0) {
+        return res.status(400).json({ error: 'No valid R2 file paths provided.' });
+      }
+
+      const uploadedList = relativePaths.map(rel => ({
+        url: toPublicFileUrl(rel, req),
+        filePath: rel,
+        filename: rel.split('/').pop()
+      }));
+      const urls = uploadedList.map(item => item.url);
+      const updatedDocuments = await this._appendBookingDocuments(req, relativePaths);
+
+      return res.status(200).json({
         success: true,
-        message: `${files.length} file(s) uploaded successfully.`,
-        count: files.length,
+        message: `${relativePaths.length} file path(s) recorded successfully.`,
+        count: relativePaths.length,
+        url: urls[0],
+        filename: uploadedList[0].filename,
         files: uploadedList,
-        urls: newUrls,
+        urls,
         ...(updatedDocuments ? { documents: updatedDocuments } : {})
       });
     } catch (err) {

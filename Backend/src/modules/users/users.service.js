@@ -71,31 +71,50 @@ export class UsersService {
       [...params, limitNum, offset]
     );
 
-    // Enrich rows with distinct assigned district names from area_assigned (supports multi-district assignments)
+    // Enrich rows with distinct assigned districts and areas from area_assigned (supports multi-district assignments)
     if (rows.length > 0) {
       try {
         const userIds = rows.map(r => r.id);
-        const [areaDistRows] = await pool.query(
-          `SELECT 
-             user_id,
-             GROUP_CONCAT(DISTINCT district_name ORDER BY district_name ASC SEPARATOR ', ') AS assignedDistrictNames
+        const [assignedRows] = await pool.query(
+          `SELECT user_id, area_id, area_name, district_name
            FROM area_assigned
-           WHERE user_id IN (?) AND district_name IS NOT NULL AND district_name != ''
-           GROUP BY user_id`,
+           WHERE user_id IN (?)
+           ORDER BY district_name ASC, area_name ASC`,
           [userIds]
         );
-        const distMap = new Map();
-        for (const r of (areaDistRows || [])) {
-          distMap.set(Number(r.user_id), r.assignedDistrictNames);
+        const assignMap = new Map();
+        for (const r of (assignedRows || [])) {
+          const uid = Number(r.user_id);
+          if (!assignMap.has(uid)) {
+            assignMap.set(uid, {
+              districts: new Set(),
+              areaIds: new Set(),
+              areaNames: new Set()
+            });
+          }
+          const entry = assignMap.get(uid);
+          const distName = r.district_name ? String(r.district_name).trim() : '';
+          const areaNameVal = r.area_name ? String(r.area_name).trim() : '';
+          const areaIdNum = Number(r.area_id);
+          if (distName) entry.districts.add(distName);
+          if (!Number.isNaN(areaIdNum) && areaIdNum > 0) entry.areaIds.add(String(areaIdNum));
+          if (areaNameVal) entry.areaNames.add(areaNameVal);
         }
         for (const u of rows) {
-          const multiDist = distMap.get(Number(u.id));
-          if (multiDist) {
-            u.districtName = multiDist;
+          const entry = assignMap.get(Number(u.id));
+          if (entry) {
+            if (entry.districts.size > 0) {
+              u.districtName = Array.from(entry.districts).join(', ');
+            }
+            u.areaId = entry.areaIds.size > 0 ? Array.from(entry.areaIds).join(',') : null;
+            u.areaName = entry.areaNames.size > 0 ? Array.from(entry.areaNames).join(', ') : null;
+          } else {
+            u.areaId = null;
+            u.areaName = null;
           }
         }
       } catch (e) {
-        console.warn('[UsersService] district enrichment warning:', e.message);
+        console.warn('[UsersService] area_assigned enrichment warning:', e.message);
       }
     }
 

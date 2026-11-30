@@ -136,11 +136,10 @@ import { BannerSlide, ServiceItem, TestimonialItem } from '../../../core/models'
                   (error)="onServiceImageError($event, sIdx)"
                 />
                 <div class="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent"></div>
-                <div class="absolute bottom-3 left-4 right-4 flex items-center justify-between text-white">
+                <div class="absolute bottom-3 left-4 right-4 flex items-center text-white">
                   <span class="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#ea1f25]/90 backdrop-blur-md">
                     {{ service.badge || 'Certified Service' }}
                   </span>
-                  <span class="text-xs font-black">{{ service.startingPrice }}</span>
                 </div>
               </div>
 

@@ -1,35 +1,40 @@
 import { dropdownsService } from './dropdowns.service.js';
+import { resolveAuthUserContext } from '../../utils/authUser.util.js';
 
 export class DropdownsController {
   /**
    * Helper to resolve role and parentId based on JWT user token
    */
   resolveParams(req, type) {
-    const user = req.user || {};
-    const roleId = Number(user.roleId ?? user.dbRoleId ?? user.role_id ?? (
-      user.role === 'admin' || user.role === 'company' ? 1 :
-      user.role === 'coordinator' ? 2 :
-      user.role === 'branch_head' ? 3 :
-      user.role === 'dealer' || user.role === 'client' ? 4 :
-      user.role === 'customer' || user.role === 'user' ? 5 : null
-    ));
+    const { roleId, loginId } = resolveAuthUserContext(req);
+    const cleanType = String(type || '').trim().toLowerCase();
     const isBranchHead = roleId === 3;
 
-    let parentId = req.query.parentId ?? req.query.parent_id ?? req.query.stateId ?? req.query.districtId ?? null;
-
-    // For Role 3 (Branch Head), district is locked to their assigned district
+    let rawParentId = null;
     if (isBranchHead) {
-      parentId = user.districtId ?? user.district_id ?? parentId;
+      // Role 3 (Branch Head): districts are scoped by area_assigned in SP (no parentId),
+      // while areas honor optional districtId/parentId query as SP enforces aa.user_id = p_login_id.
+      rawParentId = cleanType === 'area'
+        ? (req.query.districtId ?? req.query.district_id ?? req.query.parentId ?? req.query.parent_id ?? null)
+        : null;
+    } else if (cleanType === 'area') {
+      rawParentId = req.query.districtId ?? req.query.district_id ?? req.query.parentId ?? req.query.parent_id ?? null;
+    } else if (cleanType === 'district') {
+      rawParentId = req.query.stateId ?? req.query.state_id ?? req.query.parentId ?? req.query.parent_id ?? null;
+    } else {
+      rawParentId = req.query.parentId ?? req.query.parent_id ?? req.query.stateId ?? req.query.districtId ?? null;
     }
 
+    const parsedParentId = rawParentId !== null && rawParentId !== '' ? Number(rawParentId) : null;
+    const parentId = parsedParentId && !Number.isNaN(parsedParentId) && parsedParentId > 0 ? parsedParentId : null;
     const search = req.query.search ?? req.query.q ?? null;
     const page = req.query.page !== undefined ? Math.max(1, Number(req.query.page) || 1) : null;
     const limit = req.query.limit !== undefined ? Math.max(1, Number(req.query.limit) || 20) : null;
 
     return {
-      roleId: roleId || null,
-      loginId: user.id ?? user.userId ?? user.login_id ?? null,
-      parentId: parentId ? Number(parentId) : null,
+      roleId,
+      loginId,
+      parentId,
       search: search ? String(search).trim() : null,
       page,
       limit

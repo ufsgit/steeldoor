@@ -33,11 +33,6 @@ export const PUBLIC_ROUTES: Routes = [
     loadComponent: () => import('../admin/bookings/add/booking-new.component').then(m => m.BookingNewComponent)
   },
   {
-    path: 'login',
-    redirectTo: '',
-    pathMatch: 'full'
-  },
-  {
     path: 'register',
     component: RegisterComponent,
     canActivate: [guestGuard]

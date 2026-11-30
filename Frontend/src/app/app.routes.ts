@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 import { PublicLayoutComponent } from './layouts/public-layout.component';
+import { guestGuard } from './core/guards/auth.guard';
 
 export const routes: Routes = [
   {
@@ -11,6 +12,11 @@ export const routes: Routes = [
         loadChildren: () => import('./features/public/public.routes').then(m => m.PUBLIC_ROUTES)
       }
     ]
+  },
+  {
+    path: 'login',
+    loadComponent: () => import('./features/public/login/login.component').then(m => m.LoginComponent),
+    canActivate: [guestGuard]
   },
   {
     path: 'admin',

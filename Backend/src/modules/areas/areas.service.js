@@ -1,4 +1,5 @@
 import { pool } from '../../../db.js';
+import { dropdownsService } from '../dropdowns/dropdowns.service.js';
 
 export class AreasService {
   /**
@@ -33,6 +34,39 @@ export class AreasService {
     const cleanSearch = search && search.trim() ? search.trim() : null;
     const [results] = await pool.query('CALL get_areas_by_district(?, ?)', [Number(districtId), cleanSearch]);
     return results[0] || [];
+  }
+
+  /**
+   * 2a. Scope areas strictly to assigned areas for Branch Head (Role 3) via sp_get_dropdown_data
+   */
+  async getBranchHeadAssignedAreas(districtId = null, search = null, roleId = 3, loginId = null) {
+    const cleanDistrictId = districtId !== undefined && districtId !== null && districtId !== ''
+      ? Number(districtId)
+      : null;
+    const resolvedDistrictId = cleanDistrictId && !Number.isNaN(cleanDistrictId) && cleanDistrictId > 0
+      ? cleanDistrictId
+      : null;
+
+    const rows = await dropdownsService.getDropdownData(
+      'area',
+      resolvedDistrictId,
+      search,
+      roleId,
+      loginId,
+      1,
+      100000
+    );
+
+    return rows.map(r => {
+      const distId = Number(r.districtId ?? r.district_id ?? 0) || null;
+      return {
+        id: Number(r.id),
+        district_id: distId,
+        districtId: distId,
+        name: r.name,
+        pincode: r.pincode || null
+      };
+    });
   }
 
   /**

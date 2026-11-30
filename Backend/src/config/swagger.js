@@ -289,52 +289,10 @@ export const swaggerDocument = {
                 example: 8,
                 description: 'Total count of bookings with status SCHEDULED or ACCEPTED'
               },
-              todayScheduledBookings: {
-                type: 'integer',
-                example: 2,
-                description: 'Scheduled bookings where schedule_date = today'
-              },
-              upcomingInstallations: {
-                type: 'integer',
-                example: 4,
-                description: 'Scheduled bookings where schedule_date > today'
-              },
-              delayedBookings: {
-                type: 'integer',
-                example: 2,
-                description: 'Scheduled bookings where schedule_date < today'
-              },
               completedBookings: {
                 type: 'integer',
                 example: 28,
                 description: 'Count of bookings with status COMPLETED or FINISHED'
-              },
-              cancelledBookings: {
-                type: 'integer',
-                example: 1,
-                description: 'Count of bookings with status CANCELLED or CANCELED'
-              },
-              totalBookings: {
-                type: 'integer',
-                example: 53,
-                description: 'Total booking count across matching filters'
-              },
-              period: {
-                type: 'string',
-                example: 'this_month',
-                description: 'Active filter preset: all | this_month | last_30_days'
-              },
-              dateFrom: {
-                type: 'string',
-                format: 'date',
-                nullable: true,
-                example: '2026-10-01'
-              },
-              dateTo: {
-                type: 'string',
-                format: 'date',
-                nullable: true,
-                example: '2026-10-31'
               }
             }
           }
@@ -1202,7 +1160,7 @@ export const swaggerDocument = {
       get: {
         tags: ['Mobile Dashboard'],
         summary: 'Fitmate Mobile Dashboard Metrics (Stored Procedure: get_dashboard_metrics)',
-        description: 'Fetches metric cards for Fitmate mobile dashboard: New Booking, Pending, Completed, Scheduled, and Total bookings count. Supports period presets (this_month, last_30_days, all) or custom date windows (dateFrom, dateTo), and scopes results based on authenticated user role and district.',
+        description: 'Fetches the 4 metric cards for Fitmate mobile dashboard: newBookings, pendingBookings, scheduledBookings, and completedBookings. Supports period presets (this_month, last_30_days, all) or custom date windows (dateFrom, dateTo), and scopes results based on authenticated user role.',
         security: [{ BearerAuth: [] }, { CookieAuth: [] }, {}],
         parameters: [
           {

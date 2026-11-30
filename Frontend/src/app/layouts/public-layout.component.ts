@@ -2,13 +2,12 @@ import { Component, PLATFORM_ID, inject, signal, OnInit, OnDestroy, ChangeDetect
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { RouterModule } from '@angular/router';
 import { AuthService } from '../core/auth.service';
-import { LoginModalComponent } from '../shared/components/login-modal.component';
 import { SITE_CONFIG } from '../core/site-config';
 
 @Component({
   selector: 'app-public-layout',
   standalone: true,
-  imports: [CommonModule, RouterModule, LoginModalComponent],
+  imports: [CommonModule, RouterModule],
   styles: [`
     .nav-link {
       color: var(--nav-text);
@@ -102,7 +101,7 @@ import { SITE_CONFIG } from '../core/site-config';
               </svg>
             </a>
 
-            <!-- Auth CTA: Open Portal when signed in, Login otherwise -->
+            <!-- Auth CTA: Open Portal when signed in (Login hidden on public navbar; accessible at /login) -->
             @if (auth.isAuthenticated()) {
               <a
                 [routerLink]="auth.getRedirectUrlForRole()"
@@ -117,19 +116,6 @@ import { SITE_CONFIG } from '../core/site-config';
                 </svg>
                 <span>Open Portal</span>
               </a>
-            } @else {
-              <button
-                type="button"
-                (click)="isLoginModalOpen.set(true)"
-                class="nav-login-btn h-10 px-5 rounded-xl text-xs sm:text-sm font-bold border shadow-xs hover:shadow-soft transition-all duration-200 transform hover:-translate-y-0.5 active:translate-y-0 inline-flex items-center justify-center gap-2 group cursor-pointer"
-                id="nav-login-button"
-                title="Sign in to Admin, Branch Head, Customer, Company, or Dealer Portal"
-              >
-                <svg class="w-4 h-4 group-hover:scale-110 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
-                </svg>
-                <span>Login</span>
-              </button>
             }
           </div>
 
@@ -190,8 +176,8 @@ import { SITE_CONFIG } from '../core/site-config';
             </nav>
 
             <!-- Mobile Auth Section -->
-            <div class="pt-3 border-t border-border">
-              @if (auth.isAuthenticated()) {
+            @if (auth.isAuthenticated()) {
+              <div class="pt-3 border-t border-border">
                 <a
                   [routerLink]="auth.getRedirectUrlForRole()"
                   target="_blank"
@@ -204,19 +190,8 @@ import { SITE_CONFIG } from '../core/site-config';
                   </svg>
                   <span>Open Portal</span>
                 </a>
-              } @else {
-                <button
-                  type="button"
-                  (click)="isLoginModalOpen.set(true); mobileMenuOpen.set(false)"
-                  class="nav-login-btn w-full text-center py-2.5 rounded-xl border text-xs font-bold shadow-soft flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <svg class="w-4 h-4 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
-                  </svg>
-                  <span>Portal Login</span>
-                </button>
-              }
-            </div>
+              </div>
+            }
           </div>
         }
       </header>
@@ -249,8 +224,8 @@ import { SITE_CONFIG } from '../core/site-config';
                 <li><a routerLink="/about" class="hover:text-accent transition-colors">About Our Network</a></li>
                 <li><a routerLink="/contact" class="hover:text-accent transition-colors">Contact Us</a></li>
                 <li><a routerLink="/bookings/new" class="hover:text-accent transition-colors">Schedule Installation</a></li>
-                <li>
-                  @if (auth.isAuthenticated()) {
+                @if (auth.isAuthenticated()) {
+                  <li>
                     <a
                       [routerLink]="auth.getRedirectUrlForRole()"
                       target="_blank"
@@ -259,16 +234,8 @@ import { SITE_CONFIG } from '../core/site-config';
                     >
                       Open Portal
                     </a>
-                  } @else {
-                    <button
-                      type="button"
-                      (click)="isLoginModalOpen.set(true)"
-                      class="hover:text-accent transition-colors text-left cursor-pointer"
-                    >
-                      Staff & Client Login
-                    </button>
-                  }
-                </li>
+                  </li>
+                }
               </ul>
             </div>
 
@@ -308,12 +275,6 @@ import { SITE_CONFIG } from '../core/site-config';
           </div>
         </div>
       </footer>
-
-      <!-- IN-NAVBAR LOGIN MODAL POPUP -->
-      <app-login-modal
-        [isOpen]="isLoginModalOpen()"
-        (closeModal)="isLoginModalOpen.set(false)"
-      ></app-login-modal>
     </div>
   `
 })
@@ -326,7 +287,6 @@ export class PublicLayoutComponent implements OnInit, OnDestroy {
 
   mobileMenuOpen = signal(false);
   isHeaderHidden = signal(false);
-  isLoginModalOpen = signal(false);
 
   private lastScrollY = 0;
   private scrollListenerRemover?: () => void;
