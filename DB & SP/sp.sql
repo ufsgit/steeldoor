@@ -293,17 +293,17 @@ DELIMITER ;
 
 DELIMITER $$
 CREATE DEFINER=`root`@`localhost` PROCEDURE `get_bookings_paginated`(
-    IN p_page        INT,           -- Page number (e.g. 1, 2, 3...)
-    IN p_limit       INT,           -- Number of records per page (default: 15)
-    IN p_role_id     INT,           -- User role_id (1: company, 2: coordinator, 3: branch_head, 4: dealer, 5: customer)
-    IN p_login_id    INT,           -- User login ID
-    IN p_district_id INT,           -- Filter district ID
-    IN p_status_id   INT,           -- Filter by status_id (e.g. 1: New, 2: Scheduled, etc.)
-    IN p_search      VARCHAR(150),  -- Search client name or phone/mobile
-    IN p_date_from   DATE,          -- Filter created date from
-    IN p_date_to     DATE,          -- Filter created date to
-    IN p_filter_role INT,           -- Filter by customer login_role_id (1: company, 2: coordinator, 3: branch_head, 4: dealer, 5: customer)
-    IN p_is_followup INT            -- 1: Follow-ups only (status_is_followup = 1), 0/NULL: All
+    IN p_page        INT,
+    IN p_limit       INT,
+    IN p_role_id     INT,
+    IN p_login_id    INT,
+    IN p_district_id INT,
+    IN p_status_id   INT,
+    IN p_search      VARCHAR(150),
+    IN p_date_from   DATE,
+    IN p_date_to     DATE,
+    IN p_filter_role INT,
+    IN p_is_followup INT
 )
 BEGIN
     DECLARE v_limit INT DEFAULT 15;
@@ -312,7 +312,6 @@ BEGIN
     DECLARE v_search VARCHAR(160) DEFAULT NULL;
     DECLARE v_date_to_exclusive DATETIME DEFAULT NULL;
 
-    -- 1. Pagination settings
     IF p_limit IS NOT NULL AND p_limit > 0 THEN
         SET v_limit = p_limit;
     END IF;
@@ -323,19 +322,15 @@ BEGIN
 
     SET v_offset = (v_page - 1) * v_limit;
 
-    -- 2. Sargable Date Boundaries (Maintains B-Tree index scan on created_at)
     IF p_date_to IS NOT NULL THEN
         SET v_date_to_exclusive = DATE_ADD(p_date_to, INTERVAL 1 DAY);
     END IF;
 
-    -- 3. Search pattern
     IF p_search IS NOT NULL AND TRIM(p_search) != '' THEN
         SET v_search = CONCAT('%', TRIM(p_search), '%');
     END IF;
 
-    -- =========================================================================
     -- Query 1: Fetch Paginated Bookings
-    -- =========================================================================
     SELECT 
         b.id,
         b.name,
@@ -369,62 +364,64 @@ BEGIN
         b.created_at,
         b.updated_at
     FROM bookings b
-    LEFT JOIN area_assigned aa 
-        ON aa.area_id = b.assigned_head_area_id 
-       AND aa.user_id = p_login_id
-       AND p_role_id = 3
     WHERE b.is_deleted = 0
-      -- Role Scoping
       AND (
           (p_role_id IN (1, 2) OR p_role_id IS NULL)
-          OR (p_role_id = 3 AND (b.branch_head_id = p_login_id OR aa.id IS NOT NULL))
+          OR (p_role_id = 3 AND (
+              b.branch_head_id = p_login_id
+              OR EXISTS (
+                  SELECT 1
+                  FROM area_assigned aa
+                  WHERE aa.user_id = p_login_id
+                    AND aa.area_id = COALESCE(b.assigned_head_area_id, b.area_id)
+              )
+          ))
           OR (p_role_id NOT IN (1, 2, 3) AND b.login_id = p_login_id)
       )
-      -- Optional District Filter
+      -- Optional District Filter (skipped for Role 3 so area_assigned controls access across all districts)
       AND (
-          p_district_id IS NULL OR p_district_id <= 0 
+          p_role_id = 3
+          OR p_district_id IS NULL OR p_district_id <= 0 
           OR b.district_id = p_district_id 
           OR b.assigned_head_district_id = p_district_id
       )
-      -- Search Filter
       AND (
           v_search IS NULL 
           OR b.name LIKE v_search 
           OR b.mobile LIKE v_search
       )
-      -- Status Filter
       AND (p_status_id IS NULL OR p_status_id <= 0 OR b.status_id = p_status_id)
-      -- Sargable Date Filter
       AND (p_date_from IS NULL OR b.created_at >= p_date_from)
       AND (v_date_to_exclusive IS NULL OR b.created_at < v_date_to_exclusive)
-      -- Role Filter
       AND (p_filter_role IS NULL OR p_filter_role <= 0 OR b.login_role_id = p_filter_role)
-      -- Follow-up Filter
       AND (p_is_followup IS NULL OR p_is_followup = 0 OR b.status_is_followup = p_is_followup)
     ORDER BY b.created_at DESC
     LIMIT v_limit OFFSET v_offset;
 
-    -- =========================================================================
     -- Query 2: Pagination Total Count
-    -- =========================================================================
     SELECT 
         COUNT(*) AS total_records,
         v_page AS current_page,
         v_limit AS page_size,
         CEIL(COUNT(*) / v_limit) AS total_pages
     FROM bookings b
-    LEFT JOIN area_assigned aa 
-        ON aa.area_id = b.assigned_head_area_id 
-       AND aa.user_id = p_login_id
-       AND p_role_id = 3
     WHERE b.is_deleted = 0
       AND (
           (p_role_id IN (1, 2) OR p_role_id IS NULL)
-          OR (p_role_id = 3 AND (b.branch_head_id = p_login_id OR aa.id IS NOT NULL))
+          OR (p_role_id = 3 AND (
+              b.branch_head_id = p_login_id
+              OR EXISTS (
+                  SELECT 1
+                  FROM area_assigned aa
+                  WHERE aa.user_id = p_login_id
+                    AND aa.area_id = COALESCE(b.assigned_head_area_id, b.area_id)
+              )
+          ))
           OR (p_role_id NOT IN (1, 2, 3) AND b.login_id = p_login_id)
       )
       AND (
-          p_district_id IS NULL OR p_district_id <= 0 
+          p_role_id = 3
+          OR p_district_id IS NULL OR p_district_id <= 0 
           OR b.district_id = p_district_id 
           OR b.assigned_head_district_id = p_district_id
       )
@@ -438,7 +435,6 @@ BEGIN
       AND (v_date_to_exclusive IS NULL OR b.created_at < v_date_to_exclusive)
       AND (p_filter_role IS NULL OR p_filter_role <= 0 OR b.login_role_id = p_filter_role)
       AND (p_is_followup IS NULL OR p_is_followup = 0 OR b.status_is_followup = p_is_followup);
-
 END$$
 DELIMITER ;
 
@@ -596,27 +592,35 @@ DELIMITER ;
 
 DELIMITER $$
 CREATE DEFINER=`root`@`localhost` PROCEDURE `get_booking_reports`(
-    IN p_role_id                   INT,          -- 1 (Company), 2 (Coordinator), 3 (Branch Head)
-    IN p_login_id                  INT,          -- Login User ID
-    IN p_assigned_head_district_id INT,          -- Branch Head Assigned District ID
-    IN p_date_from                 DATE,         -- Optional Custom Start Date
-    IN p_date_to                   DATE          -- Optional Custom End Date
+    IN p_role_id                   INT,  -- 1 (Company), 2 (Coordinator), 3 (Branch Head)
+    IN p_login_id                  INT,  -- Login User ID
+    IN p_assigned_head_district_id INT,  -- Optional District ID filter (used for Role 1 & 2 only; ignored for Role 3)
+    IN p_date_from                 DATE, -- Optional Custom Start Date
+    IN p_date_to                   DATE  -- Optional Custom End Date
 )
 BEGIN
-    DECLARE v_from DATE;
-    DECLARE v_to DATE;
-    DECLARE v_diff INT;
+    DECLARE v_from        DATE;
+    DECLARE v_to          DATE;
+    DECLARE v_tmp         DATE;
+    DECLARE v_diff        INT;
     DECLARE v_granularity VARCHAR(10);
 
-    -- 1. Default date range if not provided (default: last 7 days)
-    SET v_to = COALESCE(p_date_to, CURDATE());
+    -- 1. Default date range (last 7 days inclusive)
+    SET v_to   = COALESCE(p_date_to, CURDATE());
     SET v_from = COALESCE(p_date_from, DATE_SUB(v_to, INTERVAL 6 DAY));
+
+    IF v_from > v_to THEN
+        SET v_tmp  = v_from;
+        SET v_from = v_to;
+        SET v_to   = v_tmp;
+    END IF;
+
     SET v_diff = DATEDIFF(v_to, v_from);
 
-    -- 2. Determine granularity based on difference
+    -- 2. Determine granularity
     IF v_diff <= 7 THEN
         SET v_granularity = 'DAY';
-    ELSEIF v_diff <= 30 THEN
+    ELSEIF v_diff <= 31 THEN
         SET v_granularity = 'WEEK';
     ELSEIF v_diff <= 365 THEN
         SET v_granularity = 'MONTH';
@@ -624,46 +628,115 @@ BEGIN
         SET v_granularity = 'YEAR';
     END IF;
 
-    -- 3. Return grouped multi-status metrics using new_status_id
-    SELECT 
-        CASE 
-            WHEN v_granularity = 'DAY'   THEN DATE_FORMAT(bh.created_at, '%a')                    -- 'Mon', 'Tue'
-            WHEN v_granularity = 'WEEK'  THEN CONCAT('Week ', WEEK(bh.created_at, 1))             -- 'Week 42'
-            WHEN v_granularity = 'MONTH' THEN DATE_FORMAT(bh.created_at, '%b %Y')                 -- 'Oct 2026'
-            ELSE DATE_FORMAT(bh.created_at, '%Y')                                                 -- '2026'
+    -- 3. Generate continuous timeline buckets + LEFT JOIN filtered task activities
+    WITH RECURSIVE buckets AS (
+        SELECT
+            CASE
+                WHEN v_granularity = 'DAY'   THEN v_from
+                WHEN v_granularity = 'WEEK'  THEN v_from
+                WHEN v_granularity = 'MONTH' THEN DATE_FORMAT(v_from, '%Y-%m-01')
+                ELSE STR_TO_DATE(CONCAT(YEAR(v_from), '-01-01'), '%Y-%m-%d')
+            END AS bucket_start,
+            CASE
+                WHEN v_granularity = 'DAY'   THEN v_from
+                WHEN v_granularity = 'WEEK'  THEN LEAST(DATE_ADD(v_from, INTERVAL 6 DAY), v_to)
+                WHEN v_granularity = 'MONTH' THEN LAST_DAY(v_from)
+                ELSE STR_TO_DATE(CONCAT(YEAR(v_from), '-12-31'), '%Y-%m-%d')
+            END AS bucket_end
+
+        UNION ALL
+
+        SELECT
+            CASE
+                WHEN v_granularity = 'DAY'   THEN DATE_ADD(bucket_start, INTERVAL 1 DAY)
+                WHEN v_granularity = 'WEEK'  THEN DATE_ADD(bucket_start, INTERVAL 7 DAY)
+                WHEN v_granularity = 'MONTH' THEN DATE_ADD(bucket_start, INTERVAL 1 MONTH)
+                ELSE DATE_ADD(bucket_start, INTERVAL 1 YEAR)
+            END AS bucket_start,
+            CASE
+                WHEN v_granularity = 'DAY'   THEN DATE_ADD(bucket_start, INTERVAL 1 DAY)
+                WHEN v_granularity = 'WEEK'  THEN LEAST(DATE_ADD(bucket_start, INTERVAL 13 DAY), v_to)
+                WHEN v_granularity = 'MONTH' THEN LAST_DAY(DATE_ADD(bucket_start, INTERVAL 1 MONTH))
+                ELSE STR_TO_DATE(CONCAT(YEAR(DATE_ADD(bucket_start, INTERVAL 1 YEAR)), '-12-31'), '%Y-%m-%d')
+            END AS bucket_end
+        FROM buckets
+        WHERE
+            CASE
+                WHEN v_granularity = 'DAY'   THEN DATE_ADD(bucket_start, INTERVAL 1 DAY) <= v_to
+                WHEN v_granularity = 'WEEK'  THEN DATE_ADD(bucket_start, INTERVAL 7 DAY) <= v_to
+                WHEN v_granularity = 'MONTH' THEN DATE_ADD(bucket_start, INTERVAL 1 MONTH) <= DATE_FORMAT(v_to, '%Y-%m-01')
+                ELSE YEAR(bucket_start) < YEAR(v_to)
+            END
+    )
+    SELECT
+        CASE
+            WHEN v_granularity = 'DAY' THEN
+                IF(v_diff < 7, DATE_FORMAT(bk.bucket_start, '%a'), DATE_FORMAT(bk.bucket_start, '%d %b'))
+            WHEN v_granularity = 'WEEK' THEN
+                IF(
+                    DATE_FORMAT(bk.bucket_start, '%m') = DATE_FORMAT(bk.bucket_end, '%m'),
+                    IF(
+                        bk.bucket_start = bk.bucket_end,
+                        DATE_FORMAT(bk.bucket_start, '%d %b'),
+                        CONCAT(DATE_FORMAT(bk.bucket_start, '%d'), '-', DATE_FORMAT(bk.bucket_end, '%d %b'))
+                    ),
+                    CONCAT(DATE_FORMAT(bk.bucket_start, '%d %b'), '-', DATE_FORMAT(bk.bucket_end, '%d %b'))
+                )
+            WHEN v_granularity = 'MONTH' THEN DATE_FORMAT(bk.bucket_start, '%b %Y')
+            ELSE DATE_FORMAT(bk.bucket_start, '%Y')
         END AS period_label,
 
-        CASE 
-            WHEN v_granularity = 'DAY'   THEN DATE(bh.created_at)
-            WHEN v_granularity = 'WEEK'  THEN STR_TO_DATE(CONCAT(YEARWEEK(bh.created_at, 1), ' Monday'), '%X%V %W')
-            WHEN v_granularity = 'MONTH' THEN DATE_FORMAT(bh.created_at, '%Y-%m-01')
-            ELSE DATE_FORMAT(bh.created_at, '%Y-01-01')
-        END AS period_date,
+        DATE_FORMAT(
+            CASE
+                WHEN v_granularity IN ('MONTH', 'YEAR') THEN GREATEST(bk.bucket_start, v_from)
+                ELSE bk.bucket_start
+            END,
+            '%Y-%m-%d'
+        ) AS period_date,
 
-        -- Status Counts strictly by new_status_id
         COUNT(CASE WHEN bh.new_status_id = 1 THEN 1 END) AS new_count,
         COUNT(CASE WHEN bh.new_status_id = 2 THEN 1 END) AS scheduled_count,
         COUNT(CASE WHEN bh.new_status_id = 3 THEN 1 END) AS completed_count,
         COUNT(CASE WHEN bh.new_status_id = 4 THEN 1 END) AS cancelled_count,
-        (
-			COUNT(CASE WHEN bh.new_status_id = 1 THEN 1 END) +
-			COUNT(CASE WHEN bh.new_status_id = 2 THEN 1 END) +
-			COUNT(CASE WHEN bh.new_status_id = 3 THEN 1 END) +
-			COUNT(CASE WHEN bh.new_status_id = 4 THEN 1 END)
-		) AS total_activities
-
-    FROM booking_history bh
-    LEFT JOIN bookings b ON b.id = bh.booking_id
-    WHERE DATE(bh.created_at) BETWEEN v_from AND v_to
-		AND bh.action_type IN ('Status Updated', 'New Booking Created')
-      -- Scoping strictly for Roles 1, 2, and 3
-      AND (
-          p_role_id IN (1, 2)                                                              -- Role 1 & 2: Full access
-          OR (p_role_id = 3 AND (b.assigned_head_district_id = p_assigned_head_district_id OR b.district_id = p_assigned_head_district_id)) -- Role 3: Branch Head by assigned district
-      )
-    GROUP BY period_label, period_date
-    ORDER BY period_date ASC;
-
+        COUNT(CASE WHEN bh.new_status_id IN (1, 2, 3, 4) THEN 1 END) AS total_activities
+    FROM buckets bk
+    LEFT JOIN booking_history bh
+        ON bh.created_at >= GREATEST(bk.bucket_start, v_from)
+       AND bh.created_at <  DATE_ADD(LEAST(bk.bucket_end, v_to), INTERVAL 1 DAY)
+       AND (bh.action_type_id IN (1, 2) OR bh.action_type IN ('Status Updated', 'New Booking Created'))
+       AND bh.new_status_id IN (1, 2, 3, 4)
+       AND EXISTS (
+           SELECT 1
+           FROM bookings b
+           WHERE b.id = bh.booking_id
+             AND b.is_deleted = 0
+             AND (
+                 (
+                     p_role_id IN (1, 2)
+                     AND (
+                         p_assigned_head_district_id IS NULL
+                         OR p_assigned_head_district_id <= 0
+                         OR b.assigned_head_district_id = p_assigned_head_district_id
+                         OR b.district_id = p_assigned_head_district_id
+                     )
+                 )
+                 OR (
+                     p_role_id = 3
+                     AND p_login_id IS NOT NULL
+                     AND (
+                         b.branch_head_id = p_login_id
+                         OR EXISTS (
+                             SELECT 1
+                             FROM area_assigned aa
+                             WHERE aa.user_id = p_login_id
+                               AND aa.area_id = COALESCE(b.assigned_head_area_id, b.area_id)
+                         )
+                     )
+                 )
+             )
+       )
+    GROUP BY bk.bucket_start, bk.bucket_end
+    ORDER BY bk.bucket_start ASC;
 END$$
 DELIMITER ;
 
@@ -1464,19 +1537,20 @@ CREATE DEFINER=`root`@`localhost` PROCEDURE `sp_get_dropdown_data`(
     IN p_limit      INT
 )
 BEGIN
-    DECLARE v_search VARCHAR(105);
-    DECLARE v_parent_id INT;
-    DECLARE v_page INT DEFAULT 1;
-    DECLARE v_limit INT DEFAULT 20;
-    DECLARE v_offset INT DEFAULT 0;
-    
+    DECLARE v_search     VARCHAR(105) DEFAULT NULL;
+    DECLARE v_parent_id  INT          DEFAULT NULL;
+    DECLARE v_user_dist  INT          DEFAULT NULL;
+    DECLARE v_page       INT          DEFAULT 1;
+    DECLARE v_limit      INT          DEFAULT 20;
+    DECLARE v_offset     INT          DEFAULT 0;
+
     IF p_search IS NOT NULL AND TRIM(p_search) != '' THEN
         SET v_search = TRIM(p_search);
-    ELSE
-        SET v_search = NULL;
     END IF;
 
-    SET v_parent_id = p_parent_id;
+    IF p_parent_id IS NOT NULL AND p_parent_id > 0 THEN
+        SET v_parent_id = p_parent_id;
+    END IF;
 
     IF p_page IS NOT NULL AND p_page > 0 THEN
         SET v_page = p_page;
@@ -1488,67 +1562,103 @@ BEGIN
 
     SET v_offset = (v_page - 1) * v_limit;
 
-    -- Safety check: If Role 3 (Branch Head), resolve their assigned district_id
-    IF p_role_id = 3 AND p_login_id IS NOT NULL THEN
-        SELECT district_id INTO v_parent_id 
-        FROM users 
-        WHERE id = p_login_id AND is_deleted = 0 
-        LIMIT 1;
-    END IF;
-
     -- 1. DISTRICT DROPDOWN
     IF LOWER(TRIM(p_type)) = 'district' THEN
         IF p_role_id = 3 THEN
-            SELECT 
-                d.id, 
-                d.name AS name,
-                d.code,
-                d.state_id AS stateId
-            FROM districts d
-            WHERE d.id = v_parent_id
-            LIMIT 1;
+            IF p_login_id IS NULL THEN
+                SELECT NULL AS id, NULL AS name, NULL AS code, NULL AS stateId WHERE 1 = 0;
+            ELSE
+                IF EXISTS (
+                    SELECT 1
+                    FROM area_assigned aa
+                    INNER JOIN areas a ON a.id = aa.area_id AND a.is_deleted = 0
+                    INNER JOIN users u ON u.id = aa.user_id AND u.is_deleted = 0
+                    WHERE aa.user_id = p_login_id
+                ) THEN
+                    SELECT DISTINCT
+                        d.id,
+                        d.name AS name,
+                        d.code,
+                        d.state_id AS stateId
+                    FROM area_assigned aa
+                    INNER JOIN areas a     ON a.id = aa.area_id AND a.is_deleted = 0
+                    INNER JOIN districts d ON d.id = a.district_id
+                    INNER JOIN users u     ON u.id = aa.user_id AND u.is_deleted = 0
+                    WHERE aa.user_id = p_login_id
+                      AND (
+                            v_search IS NULL
+                            OR d.name LIKE CONCAT('%', v_search, '%')
+                            OR d.code LIKE CONCAT('%', v_search, '%')
+                          )
+                    ORDER BY d.name ASC
+                    LIMIT v_limit OFFSET v_offset;
+                ELSE
+                    SELECT district_id INTO v_user_dist
+                    FROM users
+                    WHERE id = p_login_id AND is_deleted = 0
+                    LIMIT 1;
+
+                    SELECT
+                        d.id,
+                        d.name AS name,
+                        d.code,
+                        d.state_id AS stateId
+                    FROM districts d
+                    WHERE d.id = v_user_dist
+                      AND (
+                            v_search IS NULL
+                            OR d.name LIKE CONCAT('%', v_search, '%')
+                            OR d.code LIKE CONCAT('%', v_search, '%')
+                          )
+                    ORDER BY d.name ASC
+                    LIMIT v_limit OFFSET v_offset;
+                END IF;
+            END IF;
         ELSE
-            SELECT 
-                d.id, 
+            SELECT
+                d.id,
                 d.name AS name,
                 d.code,
                 d.state_id AS stateId
             FROM districts d
             WHERE (v_parent_id IS NULL OR d.state_id = v_parent_id)
               AND (
-                    v_search IS NULL 
-                    OR d.name LIKE CONCAT('%', v_search, '%') 
+                    v_search IS NULL
+                    OR d.name LIKE CONCAT('%', v_search, '%')
                     OR d.code LIKE CONCAT('%', v_search, '%')
                   )
-            ORDER BY name ASC
+            ORDER BY d.name ASC
             LIMIT v_limit OFFSET v_offset;
         END IF;
 
     -- 2. AREA DROPDOWN
     ELSEIF LOWER(TRIM(p_type)) = 'area' THEN
         IF p_role_id = 3 THEN
-            IF v_parent_id IS NULL THEN
+            IF p_login_id IS NULL THEN
                 SELECT NULL AS id, NULL AS name, NULL AS pincode, NULL AS districtId WHERE 1 = 0;
             ELSE
-                SELECT 
-                    a.id, 
+                SELECT DISTINCT
+                    a.id,
                     a.name,
                     a.pincode,
                     a.district_id AS districtId
                 FROM areas a
-                WHERE a.district_id = v_parent_id
+                INNER JOIN area_assigned aa ON aa.area_id = a.id
+                INNER JOIN users u          ON u.id = aa.user_id AND u.is_deleted = 0
+                WHERE aa.user_id = p_login_id
                   AND a.is_deleted = 0
+                  AND (v_parent_id IS NULL OR a.district_id = v_parent_id)
                   AND (
-                        v_search IS NULL 
-                        OR a.name LIKE CONCAT('%', v_search, '%') 
+                        v_search IS NULL
+                        OR a.name LIKE CONCAT('%', v_search, '%')
                         OR a.pincode LIKE CONCAT('%', v_search, '%')
                       )
                 ORDER BY a.name ASC
                 LIMIT v_limit OFFSET v_offset;
             END IF;
         ELSE
-            SELECT 
-                a.id, 
+            SELECT
+                a.id,
                 a.name,
                 a.pincode,
                 a.district_id AS districtId
@@ -1556,8 +1666,8 @@ BEGIN
             WHERE (v_parent_id IS NULL OR a.district_id = v_parent_id)
               AND a.is_deleted = 0
               AND (
-                    v_search IS NULL 
-                    OR a.name LIKE CONCAT('%', v_search, '%') 
+                    v_search IS NULL
+                    OR a.name LIKE CONCAT('%', v_search, '%')
                     OR a.pincode LIKE CONCAT('%', v_search, '%')
                   )
             ORDER BY a.name ASC
